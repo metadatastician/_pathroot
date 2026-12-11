@@ -38,8 +38,18 @@ powershell -File scripts\windows\envbase.ps1
 ./scripts/posix/pathroot.sh info
 
 # Add to shell (bash/zsh)
-eval $(./scripts/posix/pathroot.sh env)
+eval "$(./scripts/posix/pathroot.sh env)"
 ```
+
+`init` writes the marker to `/_pathroot` by default, which uses `sudo` unless
+you can already write to `/` (creating `/opt/devtools` usually needs root too).
+To keep both under your home, pass `-p FILE` (or set `PATHROOT_FILE`) before
+the command, e.g.
+`./scripts/posix/pathroot.sh -p "$HOME/.pathroot" init "$HOME/devtools"`.
+Without `-p`, `info` and `env` look for `/_pathroot`, then `/mnt/c/_pathroot`,
+then `$HOME/.pathroot`, and use the first found; pass the same `-p` (or set
+`PATHROOT_FILE`) to use only that marker.
+Switching profiles (`pathroot.sh profile <name>`) needs `jq`.
 
 ###  +  (Cross-platform)
 

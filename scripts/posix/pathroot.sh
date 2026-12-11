@@ -7,8 +7,10 @@ set -euo pipefail
 VERSION="0.1.0"
 SCRIPT_NAME=$(basename "$0")
 
-# Default locations
-PATHROOT_FILE="${PATHROOT_FILE:-/_pathroot}"
+# Marker file. When set (environment or -p), only this file is used;
+# otherwise discovery tries /_pathroot, /mnt/c/_pathroot, then $HOME/.pathroot,
+# and init writes /_pathroot.
+PATHROOT_FILE="${PATHROOT_FILE:-}"
 DEVTOOLS_ROOT=""
 
 # Colors (if terminal supports them)
@@ -26,7 +28,7 @@ usage() {
     cat <<EOF
 _pathroot Environment Manager v${VERSION}
 
-Usage: ${SCRIPT_NAME} <command> [options]
+Usage: ${SCRIPT_NAME} [options] <command> [args]
 
 Commands:
     init [path]     Initialize _pathroot at specified location (default: /opt/devtools)
@@ -36,7 +38,8 @@ Commands:
     profile [name]  Switch to specified profile
 
 Options:
-    -p, --pathroot PATH    Path to _pathroot file (default: /_pathroot)
+    -p, --pathroot PATH    Use only this _pathroot file (default: discover
+                           /_pathroot, /mnt/c/_pathroot, \$HOME/.pathroot)
     -h, --help             Show this help message
     -v, --version          Show version
 
@@ -44,7 +47,8 @@ Examples:
     ${SCRIPT_NAME} init /opt/devtools
     ${SCRIPT_NAME} info
     ${SCRIPT_NAME} profile test
-    eval \$(${SCRIPT_NAME} env)
+    ${SCRIPT_NAME} -p "\$HOME/.pathroot" init "\$HOME/devtools"
+    eval "\$(${SCRIPT_NAME} env)"
 
 EOF
 }
@@ -57,16 +61,19 @@ log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 # Discover _pathroot location
 discover_pathroot() {
     local locations=(
-        "$PATHROOT_FILE"
         "/_pathroot"
         "/mnt/c/_pathroot"  # WSL
         "$HOME/.pathroot"
     )
+    if [[ -n "$PATHROOT_FILE" ]]; then
+        locations=("$PATHROOT_FILE")
+    fi
 
     for loc in "${locations[@]}"; do
         if [[ -f "$loc" ]]; then
+            DEVTOOLS_ROOT=$(tr -d '\r\n' < "$loc") || return 1
+            [[ -n "$DEVTOOLS_ROOT" ]] || return 1
             PATHROOT_FILE="$loc"
-            DEVTOOLS_ROOT=$(cat "$loc" | tr -d '\r\n')
             return 0
         fi
     done
@@ -100,6 +107,7 @@ json_get() {
 
 cmd_init() {
     local target="${1:-/opt/devtools}"
+    PATHROOT_FILE="${PATHROOT_FILE:-/_pathroot}"
 
     echo ""
     echo "========================================"
@@ -116,14 +124,11 @@ cmd_init() {
         log_ok "Created: $target/$dir"
     done
 
-    # Create _pathroot marker
-    log_info "Creating _pathroot marker..."
-    echo "$target" | sudo tee "/_pathroot" > /dev/null
-    log_ok "Created: /_pathroot"
-
-    # Create _envbase
+    # Create _envbase (an existing one is kept, so a re-init keeps its profile)
+    local envbase_file="$target/_envbase"
     log_info "Creating _envbase metadata..."
-    cat > "$target/_envbase" <<EOF
+    if [[ ! -e "$envbase_file" && ! -L "$envbase_file" ]]; then
+        (set -o noclobber; cat > "$envbase_file") <<EOF
 {
   "env": "devtools",
   "profile": "default",
@@ -132,7 +137,29 @@ cmd_init() {
   "created": "$(date -Iseconds)"
 }
 EOF
-    log_ok "Created: $target/_envbase"
+        log_ok "Created: $envbase_file"
+    else
+        log_info "Kept existing: $envbase_file"
+    fi
+    if [[ ! -f "$envbase_file" ]]; then
+        log_error "_envbase must be a regular file: $envbase_file"
+        return 1
+    fi
+    if [[ "$PATHROOT_FILE" -ef "$envbase_file" ]]; then
+        log_error "The marker and _envbase must be different files"
+        return 1
+    fi
+
+    # Create _pathroot marker (after _envbase, so a failure above leaves any
+    # existing marker untouched). sudo is used only for the default /_pathroot.
+    log_info "Creating _pathroot marker..."
+    if [[ "$PATHROOT_FILE" == /_pathroot && ! -w "$PATHROOT_FILE" ]] &&
+       [[ -e "$PATHROOT_FILE" || ! -w / ]]; then
+        printf '%s\n' "$target" | sudo tee -- /_pathroot > /dev/null
+    else
+        printf '%s\n' "$target" > "$PATHROOT_FILE"
+    fi
+    log_ok "Created: $PATHROOT_FILE"
 
     echo ""
     log_ok "Initialization complete!"
@@ -198,7 +225,7 @@ cmd_validate() {
         log_ok "_pathroot exists: $PATHROOT_FILE"
     else
         log_error "_pathroot not found"
-        ((errors++))
+        errors=$((errors + 1))
     fi
 
     # Check devtools root
@@ -206,7 +233,10 @@ cmd_validate() {
         log_ok "Devtools root exists: $DEVTOOLS_ROOT"
     else
         log_error "Devtools root not found"
-        ((errors++))
+        errors=$((errors + 1))
+        echo ""
+        echo "Summary: $errors errors, $warnings warnings"
+        return 1
     fi
 
     # Check directories
@@ -216,7 +246,7 @@ cmd_validate() {
             log_ok "$dir/ exists"
         else
             log_warn "$dir/ not found"
-            ((warnings++))
+            warnings=$((warnings + 1))
         fi
     done
 
@@ -225,7 +255,7 @@ cmd_validate() {
         log_ok "_envbase exists"
     else
         log_warn "_envbase not found"
-        ((warnings++))
+        warnings=$((warnings + 1))
     fi
 
     # Check PATH
@@ -233,7 +263,7 @@ cmd_validate() {
         log_ok "bin/ in PATH"
     else
         log_warn "bin/ not in PATH"
-        ((warnings++))
+        warnings=$((warnings + 1))
     fi
 
     echo ""
@@ -250,10 +280,11 @@ cmd_env() {
     local envbase
     envbase=$(read_envbase)
 
-    echo "export DEVTOOLS_ROOT=\"$DEVTOOLS_ROOT\""
-    echo "export DEVTOOLS_PROFILE=\"$(json_get "$envbase" "profile")\""
-    echo "export DEVTOOLS_PLATFORM=\"$(json_get "$envbase" "platform")\""
-    echo "export PATH=\"\$DEVTOOLS_ROOT/bin:\$PATH\""
+    # %q quoting: values are data, never code, when the output is eval'd.
+    printf 'export DEVTOOLS_ROOT=%q\n' "$DEVTOOLS_ROOT"
+    printf 'export DEVTOOLS_PROFILE=%q\n' "$(json_get "$envbase" "profile")"
+    printf 'export DEVTOOLS_PLATFORM=%q\n' "$(json_get "$envbase" "platform")"
+    printf 'export PATH=%q:"$PATH"\n' "$DEVTOOLS_ROOT/bin"
 }
 
 cmd_profile() {
@@ -274,7 +305,7 @@ cmd_profile() {
     if command -v jq &>/dev/null; then
         local envbase
         envbase=$(cat "$envbase_file")
-        echo "$envbase" | jq ".profile = \"$profile\"" > "$envbase_file.tmp"
+        echo "$envbase" | jq --arg p "$profile" '.profile = $p' > "$envbase_file.tmp"
         mv "$envbase_file.tmp" "$envbase_file"
         log_ok "Profile switched to: $profile"
     else
@@ -287,6 +318,10 @@ cmd_profile() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -p|--pathroot)
+            if [[ -z "${2:-}" ]]; then
+                log_error "$1 requires a marker path"
+                exit 1
+            fi
             PATHROOT_FILE="$2"
             shift 2
             ;;
