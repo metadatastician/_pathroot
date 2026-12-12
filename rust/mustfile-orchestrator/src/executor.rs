@@ -40,15 +40,16 @@ impl DeploymentExecutor {
     /// Resolve task dependencies using topological sort
     fn resolve_dependencies(&self, mustfile: &Mustfile) -> Result<Vec<String>> {
         let mut visited = HashSet::new();
+        let mut visiting = HashSet::new();
         let mut stack = Vec::new();
 
         for task_name in mustfile.tasks.keys() {
             if !visited.contains(task_name) {
-                self.visit_task(task_name, mustfile, &mut visited, &mut stack)?;
+                self.visit_task(task_name, mustfile, &mut visited, &mut visiting, &mut stack)?;
             }
         }
 
-        stack.reverse();
+        // Post-order DFS already places every dependency before its dependents.
         Ok(stack)
     }
 
@@ -58,13 +59,19 @@ impl DeploymentExecutor {
         task_name: &str,
         mustfile: &Mustfile,
         visited: &mut HashSet<String>,
+        visiting: &mut HashSet<String>,
         stack: &mut Vec<String>,
     ) -> Result<()> {
         if visited.contains(task_name) {
             return Ok(());
         }
 
-        visited.insert(task_name.to_string());
+        if !visiting.insert(task_name.to_string()) {
+            return Err(MustfileError::DeploymentError(format!(
+                "Dependency cycle at task '{}'",
+                task_name
+            )));
+        }
 
         if let Some(task) = mustfile.tasks.get(task_name) {
             // Visit dependencies first
@@ -74,10 +81,12 @@ impl DeploymentExecutor {
                         format!("Task '{}' depends on unknown task '{}'", task_name, dep)
                     ));
                 }
-                self.visit_task(dep, mustfile, visited, stack)?;
+                self.visit_task(dep, mustfile, visited, visiting, stack)?;
             }
         }
 
+        visiting.remove(task_name);
+        visited.insert(task_name.to_string());
         stack.push(task_name.to_string());
         Ok(())
     }
@@ -131,7 +140,8 @@ impl DeploymentExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ProjectMetadata, Requirements, TargetType};
+    use crate::types::ProjectMetadata;
+    use crate::{Requirements, TargetType};
     use std::collections::HashMap;
 
     #[test]
@@ -174,5 +184,56 @@ mod tests {
         let order = executor.resolve_dependencies(&mustfile).unwrap();
         // b must come before a
         assert_eq!(order, vec!["b".to_string(), "a".to_string()]);
+    }
+
+    fn mustfile_with(edges: &[(&str, &[&str])]) -> Mustfile {
+        let mut tasks = HashMap::new();
+        for (name, deps) in edges {
+            tasks.insert(name.to_string(), Task {
+                description: None,
+                run: vec![],
+                requirements: Requirements::default(),
+                depends_on: deps.iter().map(|d| d.to_string()).collect(),
+            });
+        }
+        Mustfile {
+            project: ProjectMetadata {
+                name: "test".to_string(),
+                version: "1.0.0".to_string(),
+                description: None,
+            },
+            tasks,
+            requirements: Requirements::default(),
+            variables: HashMap::new(),
+        }
+    }
+
+    fn test_executor() -> DeploymentExecutor {
+        DeploymentExecutor::new(Platform {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+            target_type: TargetType::StandardPc,
+            is_immutable: false,
+            deployment_priority: "nala".to_string(),
+        })
+    }
+
+    #[test]
+    fn test_self_dependency_is_rejected() {
+        let mustfile = mustfile_with(&[("a", &["a"])]);
+        assert!(test_executor().resolve_dependencies(&mustfile).is_err());
+    }
+
+    #[test]
+    fn test_two_task_cycle_is_rejected() {
+        let mustfile = mustfile_with(&[("a", &["b"]), ("b", &["a"])]);
+        assert!(test_executor().resolve_dependencies(&mustfile).is_err());
+    }
+
+    #[test]
+    fn test_shared_dependency_is_not_a_cycle() {
+        let mustfile = mustfile_with(&[("a", &["b", "c"]), ("b", &["c"]), ("c", &[])]);
+        let order = test_executor().resolve_dependencies(&mustfile).unwrap();
+        assert_eq!(order, vec!["c".to_string(), "b".to_string(), "a".to_string()]);
     }
 }

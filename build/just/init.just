@@ -20,7 +20,13 @@ init archetype="":
     echo ""
 
     # --- Archetype overlay data (ADR-0003) ---
-    ARCHETYPE='default'
+    ARCHETYPE={{quote(archetype)}}
+    case "$ARCHETYPE" in
+        .|..|*/*)
+            printf 'Error: invalid archetype name: %s\n' "$ARCHETYPE" >&2
+            exit 1
+            ;;
+    esac
     ARCH_FILE=""
     ARCH_PRESET=""
     if [ -n "$ARCHETYPE" ]; then
@@ -167,45 +173,48 @@ init archetype="":
 
     # Build the sed expression list
     # Note: using | as delimiter since URLs contain /
+    # Escape sed replacement metacharacters (\, & and the | delimiter) in
+    # user-supplied values so they are inserted literally.
+    esc() { printf '%s' "$1" | sed 's/[\\&|]/\\&/g'; }
     SED_ARGS=(
-        -e "s|${LB}PROJECT_NAME${RB}|${PROJECT_NAME}|g"
-        -e "s|${LB}PROJECT_DESCRIPTION${RB}|${PROJECT_DESCRIPTION}|g"
-        -e "s|${LB}PROJECT${RB}|${PROJECT_UPPER}|g"
+        -e "s|${LB}PROJECT_NAME${RB}|$(esc "${PROJECT_NAME}")|g"
+        -e "s|${LB}PROJECT_DESCRIPTION${RB}|$(esc "${PROJECT_DESCRIPTION}")|g"
+        -e "s|${LB}PROJECT${RB}|$(esc "${PROJECT_UPPER}")|g"
         -e "s|${LB}project${RB}|${PROJECT_LOWER}|g"
-        -e "s|${LB}REPO${RB}|${REPO}|g"
-        -e "s|${LB}OWNER${RB}|${OWNER}|g"
-        -e "s|${LB}AUTHOR${RB}|${AUTHOR}|g"
-        -e "s|${LB}AUTHOR_EMAIL${RB}|${AUTHOR_EMAIL}|g"
-        -e "s|${LB}AUTHOR_ORG${RB}|${AUTHOR_ORG}|g"
-        -e "s|${LB}AUTHOR_LAST${RB}|${AUTHOR_LAST}|g"
-        -e "s|${LB}AUTHOR_FIRST${RB}|${AUTHOR_FIRST}|g"
-        -e "s|${LB}AUTHOR_INITIALS${RB}|${FIRST_INITIAL}|g"
-        -e "s|${LB}FORGE${RB}|${FORGE}|g"
-        -e "s|${LB}CURRENT_YEAR${RB}|${CURRENT_YEAR}|g"
-        -e "s|${LB}CURRENT_DATE${RB}|${CURRENT_DATE}|g"
-        -e "s|${LB}DATE${RB}|${CURRENT_DATE}|g"
-        -e "s|${LB}SECURITY_EMAIL${RB}|${SECURITY_EMAIL}|g"
-        -e "s|${LB}CONDUCT_EMAIL${RB}|${CONDUCT_EMAIL}|g"
+        -e "s|${LB}REPO${RB}|$(esc "${REPO}")|g"
+        -e "s|${LB}OWNER${RB}|$(esc "${OWNER}")|g"
+        -e "s|${LB}AUTHOR${RB}|$(esc "${AUTHOR}")|g"
+        -e "s|${LB}AUTHOR_EMAIL${RB}|$(esc "${AUTHOR_EMAIL}")|g"
+        -e "s|${LB}AUTHOR_ORG${RB}|$(esc "${AUTHOR_ORG}")|g"
+        -e "s|${LB}AUTHOR_LAST${RB}|$(esc "${AUTHOR_LAST}")|g"
+        -e "s|${LB}AUTHOR_FIRST${RB}|$(esc "${AUTHOR_FIRST}")|g"
+        -e "s|${LB}AUTHOR_INITIALS${RB}|$(esc "${FIRST_INITIAL}")|g"
+        -e "s|${LB}FORGE${RB}|$(esc "${FORGE}")|g"
+        -e "s|${LB}CURRENT_YEAR${RB}|$(esc "${CURRENT_YEAR}")|g"
+        -e "s|${LB}CURRENT_DATE${RB}|$(esc "${CURRENT_DATE}")|g"
+        -e "s|${LB}DATE${RB}|$(esc "${CURRENT_DATE}")|g"
+        -e "s|${LB}SECURITY_EMAIL${RB}|$(esc "${SECURITY_EMAIL}")|g"
+        -e "s|${LB}CONDUCT_EMAIL${RB}|$(esc "${CONDUCT_EMAIL}")|g"
         -e "s|${LB}LICENSE${RB}|MPL-2.0|g"
         -e "s|${LB}CONDUCT_TEAM${RB}|Code of Conduct Committee|g"
         -e "s|${LB}RESPONSE_TIME${RB}|48 hours|g"
         -e "s|${LB}MAIN_BRANCH${RB}|main|g"
-        -e "s|${LB}PROJECT_PURPOSE${RB}|${PROJECT_DESCRIPTION}|g"
-        -e "s|${LB}PROJECT_ROLE${RB}|${PROJECT_TYPE}|g"
-        -e "s|${LB}PROJECT_TYPE${RB}|${PROJECT_TYPE}|g"
-        -e "s|${LB}WEBSITE${RB}|${WEBSITE}|g"
-        -e "s|${LB}SERVICE_NAME${RB}|${SERVICE_NAME}|g"
-        -e "s|${LB}PORT${RB}|${PORT}|g"
-        -e "s|${LB}REGISTRY${RB}|${REGISTRY}|g"
-        -e "s|${LB}IMAGE${RB}|${REGISTRY}/${SERVICE_NAME}|g"
-        -e "s|${LB}VERSION${RB}|${VERSION}|g"
-        -e "s|${LB}EMAIL${RB}|${AUTHOR_EMAIL}|g"
-        -e "s|${LB}UUID${RB}|${REPO_UUID}|g"
-        -e "s|${LB}DESCRIPTION${RB}|${PROJECT_DESCRIPTION}|g"
+        -e "s|${LB}PROJECT_PURPOSE${RB}|$(esc "${PROJECT_DESCRIPTION}")|g"
+        -e "s|${LB}PROJECT_ROLE${RB}|$(esc "${PROJECT_TYPE}")|g"
+        -e "s|${LB}PROJECT_TYPE${RB}|$(esc "${PROJECT_TYPE}")|g"
+        -e "s|${LB}WEBSITE${RB}|$(esc "${WEBSITE}")|g"
+        -e "s|${LB}SERVICE_NAME${RB}|$(esc "${SERVICE_NAME}")|g"
+        -e "s|${LB}PORT${RB}|$(esc "${PORT}")|g"
+        -e "s|${LB}REGISTRY${RB}|$(esc "${REGISTRY}")|g"
+        -e "s|${LB}IMAGE${RB}|$(esc "${REGISTRY}/${SERVICE_NAME}")|g"
+        -e "s|${LB}VERSION${RB}|$(esc "${VERSION}")|g"
+        -e "s|${LB}EMAIL${RB}|$(esc "${AUTHOR_EMAIL}")|g"
+        -e "s|${LB}UUID${RB}|$(esc "${REPO_UUID}")|g"
+        -e "s|${LB}DESCRIPTION${RB}|$(esc "${PROJECT_DESCRIPTION}")|g"
     )
-    [ -n "$AUTHOR_EMAIL_ALT" ] && SED_ARGS+=(-e "s|${LB}AUTHOR_EMAIL_ALT${RB}|${AUTHOR_EMAIL_ALT}|g")
-    [ -n "$OPENSSF_BP_ID" ] && SED_ARGS+=(-e "s|${LB}OPENSSF_BP_ID${RB}|${OPENSSF_BP_ID}|g")
-    [ -n "$OPENSSF_BP_ID" ] && SED_ARGS+=(-e "s|${LB}OPENSSF_PROJECT_ID${RB}|${OPENSSF_BP_ID}|g")
+    [ -n "$AUTHOR_EMAIL_ALT" ] && SED_ARGS+=(-e "s|${LB}AUTHOR_EMAIL_ALT${RB}|$(esc "${AUTHOR_EMAIL_ALT}")|g")
+    [ -n "$OPENSSF_BP_ID" ] && SED_ARGS+=(-e "s|${LB}OPENSSF_BP_ID${RB}|$(esc "${OPENSSF_BP_ID}")|g")
+    [ -n "$OPENSSF_BP_ID" ] && SED_ARGS+=(-e "s|${LB}OPENSSF_PROJECT_ID${RB}|$(esc "${OPENSSF_BP_ID}")|g")
 
     # Archetype-determined tokens (ADR-0003): the archetype contract fills
     # what it can honestly determine. Added BEFORE the UNASSIGNED fallback
